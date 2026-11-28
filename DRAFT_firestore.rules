@@ -1,0 +1,304 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Hardened Primitives
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedSignedIn() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidGameCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 16 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function isValidParticipants(listVal) {
+      return listVal is list
+        && listVal.size() >= 1
+        && listVal.size() <= 2
+        && listVal[0] is string
+        && listVal[0].size() >= 1
+        && listVal[0].size() <= 128
+        && listVal[0].matches('^[a-zA-Z0-9_\\-]+$')
+        && (
+          listVal.size() == 1
+          || (
+            listVal[1] is string
+            && listVal[1].size() >= 1
+            && listVal[1].size() <= 128
+            && listVal[1].matches('^[a-zA-Z0-9_\\-]+$')
+          )
+        );
+    }
+
+    // =========================================================================
+    // Entity Validation Blueprints
+    // =========================================================================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGameMatch(data, gameId) {
+      return data.keys().hasAll([
+          'id', 'mode', 'aiDifficulty', 'status', 'playerXId', 'playerXName',
+          'playerOId', 'playerOName', 'participants', 'eventCount',
+          'matchOutcome', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'mode', 'aiDifficulty', 'status', 'playerXId', 'playerXName',
+          'playerOId', 'playerOName', 'participants', 'eventCount',
+          'matchOutcome', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string
+        && data.id == gameId
+        && isValidGameCode(data.id)
+        && data.mode is string
+        && data.mode in ['ai', 'multiplayer']
+        && data.aiDifficulty is string
+        && data.aiDifficulty in ['none', 'easy', 'medium', 'unbeatable']
+        && ((data.mode == 'ai' && data.aiDifficulty != 'none') || (data.mode == 'multiplayer' && data.aiDifficulty == 'none'))
+        && data.status is string
+        && data.status in ['waiting', 'active', 'archived']
+        && data.playerXId is string
+        && isValidId(data.playerXId)
+        && data.playerXName is string
+        && data.playerXName.size() >= 1
+        && data.playerXName.size() <= 64
+        && data.playerOId is string
+        && data.playerOId.size() <= 128
+        && data.playerOId.matches('^(|AI|[a-zA-Z0-9_\\-]+)$')
+        && data.playerOName is string
+        && data.playerOName.size() >= 1
+        && data.playerOName.size() <= 64
+        && isValidParticipants(data.participants)
+        && data.playerXId in data.participants
+        && data.eventCount is int
+        && data.eventCount >= 0
+        && data.eventCount <= 500
+        && data.matchOutcome is string
+        && data.matchOutcome in ['in_progress', 'x_won', 'o_won', 'draw']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGameEvent(data, eventId) {
+      return data.keys().hasAll([
+          'seq', 'type', 'cell', 'player', 'targetSeq',
+          'actorId', 'participants', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'seq', 'type', 'cell', 'player', 'targetSeq',
+          'actorId', 'participants', 'createdAt'
+        ])
+        && data.seq is int
+        && data.seq >= 1
+        && data.seq <= 500
+        && eventId == 'evt_' + string(data.seq)
+        && data.type is string
+        && data.type in ['MOVE', 'ROLLBACK']
+        && data.cell is int
+        && data.player is string
+        && data.targetSeq is int
+        && (
+          (
+            data.type == 'MOVE'
+            && data.cell >= 0
+            && data.cell <= 8
+            && data.player in ['X', 'O']
+            && data.targetSeq == -1
+          )
+          || (
+            data.type == 'ROLLBACK'
+            && data.cell == -1
+            && data.player == 'SYSTEM'
+            && data.targetSeq >= 0
+            && data.targetSeq < data.seq
+          )
+        )
+        && data.actorId is string
+        && data.actorId == request.auth.uid
+        && isValidId(data.actorId)
+        && isValidParticipants(data.participants)
+        && request.auth.uid in data.participants
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // /users/{userId}
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isVerifiedSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // /games/{gameId}
+    // =========================================================================
+    match /games/{gameId} {
+      // Any signed-in user with the exact share code can look up the match to join
+      allow get: if isSignedIn() && isValidGameCode(gameId);
+
+      // Secure list query: strictly filtered to matches where caller is a participant
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participants;
+
+      allow create: if isVerifiedSignedIn()
+        && isValidGameCode(gameId)
+        && isValidGameMatch(incoming(), gameId)
+        && incoming().playerXId == request.auth.uid
+        && incoming().eventCount == 0
+        && incoming().matchOutcome == 'in_progress'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (
+            incoming().mode == 'ai'
+            && incoming().status == 'active'
+            && incoming().playerOId == 'AI'
+            && incoming().participants.size() == 1
+          )
+          || (
+            incoming().mode == 'multiplayer'
+            && incoming().status == 'waiting'
+            && incoming().playerOId == ''
+            && incoming().participants.size() == 1
+          )
+        );
+
+      allow update: if isVerifiedSignedIn()
+        && isValidGameCode(gameId)
+        && existing().status != 'archived'
+        && isValidGameMatch(incoming(), gameId)
+        && incoming().id == existing().id
+        && incoming().mode == existing().mode
+        && incoming().aiDifficulty == existing().aiDifficulty
+        && incoming().playerXId == existing().playerXId
+        && incoming().playerXName == existing().playerXName
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Friend joins a waiting multiplayer match
+          (
+            existing().mode == 'multiplayer'
+            && existing().status == 'waiting'
+            && existing().playerOId == ''
+            && request.auth.uid != existing().playerXId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['playerOId', 'playerOName', 'participants', 'status', 'updatedAt'])
+            && incoming().playerOId == request.auth.uid
+            && incoming().status == 'active'
+            && incoming().participants.size() == 2
+            && existing().playerXId in incoming().participants
+            && request.auth.uid in incoming().participants
+          )
+          // Action 2: Participant atomically appends a MOVE or ROLLBACK event
+          || (
+            existing().status == 'active'
+            && request.auth.uid in existing().participants
+            && incoming().diff(existing()).affectedKeys().hasOnly(['eventCount', 'matchOutcome', 'updatedAt'])
+            && incoming().eventCount == existing().eventCount + 1
+            && existsAfter(/databases/$(database)/documents/games/$(gameId)/events/$('evt_' + string(incoming().eventCount)))
+          )
+          // Action 3: Participant archives (terminally locks) the match
+          || (
+            request.auth.uid in existing().participants
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && incoming().status == 'archived'
+          )
+        );
+
+      allow delete: if false;
+
+      // =======================================================================
+      // /games/{gameId}/events/{eventId}
+      // =======================================================================
+      match /events/{eventId} {
+        allow get: if isSignedIn()
+          && isValidGameCode(gameId)
+          && isValidId(eventId)
+          && request.auth.uid in get(/databases/$(database)/documents/games/$(gameId)).data.participants;
+
+        // Zero get() inside allow list (Cost-Optimization Clause)
+        allow list: if isSignedIn() && request.auth.uid in resource.data.participants;
+
+        allow create: if isVerifiedSignedIn()
+          && isValidGameCode(gameId)
+          && isValidId(eventId)
+          && isValidGameEvent(incoming(), eventId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/games/$(gameId))
+          && get(/databases/$(database)/documents/games/$(gameId)).data.status == 'active'
+          && request.auth.uid in get(/databases/$(database)/documents/games/$(gameId)).data.participants
+          && incoming().participants == get(/databases/$(database)/documents/games/$(gameId)).data.participants
+          && (
+            incoming().type == 'ROLLBACK'
+            || get(/databases/$(database)/documents/games/$(gameId)).data.mode == 'ai'
+            || (
+              incoming().player == 'X'
+              && request.auth.uid == get(/databases/$(database)/documents/games/$(gameId)).data.playerXId
+            )
+            || (
+              incoming().player == 'O'
+              && request.auth.uid == get(/databases/$(database)/documents/games/$(gameId)).data.playerOId
+            )
+          )
+          && getAfter(/databases/$(database)/documents/games/$(gameId)).data.status == 'active'
+          && getAfter(/databases/$(database)/documents/games/$(gameId)).data.eventCount == incoming().seq;
+
+        // Append-only immutable event log
+        allow update, delete: if false;
+      }
+    }
+  }
+}

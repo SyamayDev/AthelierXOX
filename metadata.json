@@ -1,0 +1,6 @@
+{
+  "name": "Atelier OXO",
+  "description": "Event-sourced 3D Tic-Tac-Toe tabletop studio with Google Sign-In, Minimax AI, multiplayer share codes, and turn-by-turn time-travel rollback.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

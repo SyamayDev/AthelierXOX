@@ -1,0 +1,197 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated player profile stored privately by user UID without exposing PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the player."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Public display name shown on game boards."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "GameMatch": {
+      "title": "GameMatch",
+      "description": "Parent match document coordinating players, share code, mode, and atomic event sequence counter.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Short uppercase alphanumeric share code and document ID."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["ai", "multiplayer"],
+          "description": "Match mode: Minimax AI opponent or two-player remote match."
+        },
+        "aiDifficulty": {
+          "type": "string",
+          "enum": ["none", "easy", "medium", "unbeatable"],
+          "description": "Minimax difficulty setting for AI matches, or 'none' for multiplayer."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "active", "archived"],
+          "description": "Lifecycle status of the match. 'archived' is terminal and immutable."
+        },
+        "playerXId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the creator playing as X."
+        },
+        "playerXName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Display name of Player X."
+        },
+        "playerOId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^(|AI|[a-zA-Z0-9_\\-]+)$",
+          "description": "UID of Player O, 'AI' for Minimax matches, or empty while waiting for a friend."
+        },
+        "playerOName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Display name of Player O or AI."
+        },
+        "participants": {
+          "type": "array",
+          "description": "Bounded list (max 2) of human participant UIDs authorized to access the match and events."
+        },
+        "eventCount": {
+          "type": "integer",
+          "description": "Monotonically incrementing count of appended event documents in the events subcollection."
+        },
+        "matchOutcome": {
+          "type": "string",
+          "enum": ["in_progress", "x_won", "o_won", "draw"],
+          "description": "Current outcome derived from replaying events up to eventCount."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "mode",
+        "aiDifficulty",
+        "status",
+        "playerXId",
+        "playerXName",
+        "playerOId",
+        "playerOName",
+        "participants",
+        "eventCount",
+        "matchOutcome",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GameEvent": {
+      "title": "GameEvent",
+      "description": "Immutable event-sourced move or turn-rollback entry stored in /games/{gameId}/events/{eventId}.",
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "description": "1-based sequential event number matching eventId 'evt_<seq>'."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["MOVE", "ROLLBACK"],
+          "description": "Event type: a board placement move or a state restoration rollback."
+        },
+        "cell": {
+          "type": "integer",
+          "description": "Board cell index 0..8 for MOVE events, or -1 for ROLLBACK events."
+        },
+        "player": {
+          "type": "string",
+          "enum": ["X", "O", "SYSTEM"],
+          "description": "Mark placed ('X' or 'O') for MOVE, or 'SYSTEM' for ROLLBACK."
+        },
+        "targetSeq": {
+          "type": "integer",
+          "description": "For ROLLBACK events, the target event seq (0..seq-1) to restore to; -1 for MOVE."
+        },
+        "actorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated UID of the user who initiated the event."
+        },
+        "participants": {
+          "type": "array",
+          "description": "Bounded copy (max 2) of human participant UIDs for secure list queries without get()."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the event was appended."
+        }
+      },
+      "required": [
+        "seq",
+        "type",
+        "cell",
+        "player",
+        "targetSeq",
+        "actorId",
+        "participants",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile documents keyed by Firebase Auth UID."
+    },
+    "/games/{gameId}": {
+      "schema": { "$ref": "#/entities/GameMatch" },
+      "description": "Game match root documents keyed by short uppercase share code."
+    },
+    "/games/{gameId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/GameEvent" },
+      "description": "Append-only event stream subcollection storing every move and rollback for a match."
+    }
+  }
+}
